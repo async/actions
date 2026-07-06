@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.23 - 2026-07-06
+
+### Fixes
+
+- Default GitHub Release titles to the semver tag instead of prefixing the
+  package name.
+
 ## 0.1.22 - 2026-07-02
 
 ### Fixes

@@ -36,6 +36,46 @@ test("publish action exposes bounded registry verification retries", () => {
   assert.match(script, /await ensureVersionExists\(spec, "https:\/\/registry\.npmjs\.org"\)/u);
 });
 
+test("GitHub Release publishing defaults the release title to the tag", () => {
+  const dir = mkdtempSync(join(tmpdir(), "async-actions-release-title-"));
+  try {
+    const bin = join(dir, "bin");
+    const pkg = join(dir, "pkg");
+    mkdirSync(bin);
+    mkdirSync(pkg);
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({
+      name: "@async/framework",
+      version: "0.11.2"
+    }, null, 2), "utf8");
+
+    const commandLog = join(dir, "gh.jsonl");
+    writeFileSync(join(bin, "gh"), fakeGh(commandLog, { releaseExists: false }), { mode: 0o755 });
+
+    const result = spawnSync(process.execPath, [new URL("../scripts/publish.mjs", import.meta.url).pathname], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: "async/framework",
+        INPUT_MODE: "github-release",
+        INPUT_PACKAGE_PATH: "pkg",
+        INPUT_WORKING_DIRECTORY: "."
+      }
+    });
+
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const commands = readJsonLines(commandLog);
+    const create = commands.find((args) => args[0] === "release" && args[1] === "create");
+    assert.ok(create, "expected a GitHub Release create command");
+    assert.equal(create[2], "v0.11.2");
+    assert.equal(create[create.indexOf("--title") + 1], "v0.11.2");
+    assert.equal(create.includes("@async/framework v0.11.2"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("GitHub Packages publishing stages npm pack files without requiring dist", () => {
   const dir = mkdtempSync(join(tmpdir(), "async-actions-publish-root-files-"));
   try {
@@ -192,6 +232,18 @@ function readJsonLines(path) {
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+}
+
+function fakeGh(commandLog, { releaseExists }) {
+  return `#!/usr/bin/env node
+const { appendFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(commandLog)}, JSON.stringify(args) + "\\n");
+if (args[0] === "release" && args[1] === "view") {
+  process.exit(${releaseExists ? 0 : 1});
+}
+process.exit(0);
+`;
 }
 
 function fakeNpm(publishCapture) {

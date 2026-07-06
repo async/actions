@@ -116,7 +116,7 @@ if (mode === "npm") {
 } else if (mode === "github-release") {
   const tag = `v${version}`;
   const notesFile = input("notes-file", "");
-  const title = input("title", `${manifest.name} ${tag}`);
+  const title = input("title", tag);
   const repo = input("repository", process.env.GITHUB_REPOSITORY ?? "");
   if (!repo) throw new Error("repository or GITHUB_REPOSITORY is required.");
   const view = run("gh", ["release", "view", tag, "--repo", repo], { cwd, capture: true, check: false });
