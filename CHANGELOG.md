@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.24 - 2026-07-06
+
+### Fixes
+
+- Default preview actions to `@async/release@v0.1.6` so preview dist-tag
+  verification uses package-spec reads against GitHub Packages.
+
 ## 0.1.23 - 2026-07-06
 
 ### Fixes
