@@ -218,6 +218,121 @@ test("npm publishing repairs public access after an existing-version conflict", 
   }
 });
 
+test("publish verification defaults to a 20 minute window", () => {
+  const action = readFileSync(new URL("../publish/action.yml", import.meta.url), "utf8");
+  const script = readFileSync(new URL("../scripts/publish.mjs", import.meta.url), "utf8");
+  const attempts = Number(action.match(/verify-attempts:[\s\S]*?default: "(\d+)"/u)?.[1]);
+  const delayMs = Number(action.match(/verify-delay-ms:[\s\S]*?default: "(\d+)"/u)?.[1]);
+
+  assert.equal(attempts * delayMs, 20 * 60 * 1000);
+  assert.match(script, new RegExp(`positiveIntegerInput\\("verify-attempts", ${attempts}\\)`, "u"));
+  assert.match(script, new RegExp(`positiveIntegerInput\\("verify-delay-ms", ${delayMs}\\)`, "u"));
+});
+
+test("npm publishing waits for a version npm is still processing", () => {
+  const result = runNpmPublish({ hiddenViews: 4, verifyAttempts: 10 });
+
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /Verified @async\/cli@0\.1\.0 on https:\/\/registry\.npmjs\.org after 5 attempts\./u);
+});
+
+test("npm publishing fails when the version never becomes readable within the window", () => {
+  const result = runNpmPublish({ hiddenViews: 100, verifyAttempts: 3 });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Could not verify @async\/cli@0\.1\.0/u);
+  assert.match(result.stdout, /\(2\/3\)/u);
+});
+
+test("npm access failure under trusted publishing defers to the registry check", () => {
+  const result = runNpmPublish({ hiddenViews: 0, verifyAttempts: 3, accessFails: true, oidc: true });
+
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /relying on the public registry check/u);
+});
+
+test("npm access failure without trusted publishing still fails the publish", () => {
+  const result = runNpmPublish({ hiddenViews: 0, verifyAttempts: 3, accessFails: true, oidc: false });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /npm access set status=public @async\/cli failed/u);
+});
+
+function runNpmPublish({ hiddenViews, verifyAttempts, accessFails = false, oidc = false }) {
+  const dir = mkdtempSync(join(tmpdir(), "async-actions-npm-verify-"));
+  try {
+    const bin = join(dir, "bin");
+    const pkg = join(dir, "pkg");
+    mkdirSync(bin);
+    mkdirSync(pkg);
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@async/cli", version: "0.1.0" }, null, 2), "utf8");
+    writeFileSync(join(bin, "npm"), fakeNpmProcessing(join(dir, "state.json"), { hiddenViews, accessFails }), { mode: 0o755 });
+
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      NODE_AUTH_TOKEN: "npm-token",
+      INPUT_MODE: "npm",
+      INPUT_PACKAGE_PATH: "pkg",
+      INPUT_REGISTRY: "https://registry.npmjs.org",
+      INPUT_VERIFY_ATTEMPTS: String(verifyAttempts),
+      INPUT_VERIFY_DELAY_MS: "1",
+      INPUT_WORKING_DIRECTORY: "."
+    };
+    delete env.ACTIONS_ID_TOKEN_REQUEST_URL;
+    if (oidc) env.ACTIONS_ID_TOKEN_REQUEST_URL = "https://token.actions.example/oidc";
+
+    return spawnSync(process.execPath, [new URL("../scripts/publish.mjs", import.meta.url).pathname], {
+      cwd: dir,
+      encoding: "utf8",
+      env
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function fakeNpmProcessing(statePath, { hiddenViews, accessFails }) {
+  return `#!/usr/bin/env node
+const { existsSync, readFileSync, writeFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+const state = existsSync(${JSON.stringify(statePath)})
+  ? JSON.parse(readFileSync(${JSON.stringify(statePath)}, "utf8"))
+  : { published: false, viewsAfterPublish: 0 };
+const save = () => writeFileSync(${JSON.stringify(statePath)}, JSON.stringify(state));
+
+if (args[0] === "view") {
+  if (!state.published || state.viewsAfterPublish < ${hiddenViews}) {
+    if (state.published) state.viewsAfterPublish += 1;
+    save();
+    process.stderr.write("npm error code E404\\nnpm error 404 No match found for version 0.1.0\\n");
+    process.exit(1);
+  }
+  process.stdout.write("0.1.0\\n");
+  process.exit(0);
+}
+
+if (args[0] === "publish") {
+  state.published = true;
+  save();
+  process.stderr.write("npm notice Your package is being processed and may take a few minutes to become available.\\n");
+  process.stdout.write("+ @async/cli@0.1.0\\n");
+  process.exit(0);
+}
+
+if (args[0] === "access") {
+  if (${accessFails ? "true" : "false"}) {
+    process.stderr.write("npm error code E401\\nnpm error 401 Unauthorized\\n");
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+process.stderr.write("unexpected npm command " + args.join(" ") + "\\n");
+process.exit(1);
+`;
+}
+
 function restoreEnv(name, value) {
   if (value === undefined) {
     delete process.env[name];

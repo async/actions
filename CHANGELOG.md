@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.25 - 2026-12-18
+
+### Fixes
+
+- `publish` waits up to 20 minutes (80 checks, 15 s apart) for a new npm
+  version to become readable, because npm now processes an accepted upload for
+  minutes before serving it; a version that never appears still fails the step.
+- Under npm trusted publishing (OIDC), a failed `npm access set status=public`
+  no longer fails a publish that succeeded: OIDC authorizes publishing only, and
+  the registry read after publishing still has to find the version.
+
 ## 0.1.24 - 2026-07-06
 
 ### Fixes

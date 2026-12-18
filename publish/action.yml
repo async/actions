@@ -38,11 +38,11 @@ inputs:
     description: Whether to verify unauthenticated npm registry state.
     default: "true"
   verify-attempts:
-    description: Number of registry verification attempts after publishing.
-    default: "6"
+    description: Number of registry verification attempts after publishing. With the default delay this waits up to 20 minutes, because npm processes an accepted upload for minutes before it can be read.
+    default: "80"
   verify-delay-ms:
     description: Delay between registry verification attempts.
-    default: "5000"
+    default: "15000"
   token-env-name:
     description: Name of the env var containing the registry token supplied by the caller.
     default: ""
