@@ -12,8 +12,8 @@ const distTag = input("dist-tag", "latest");
 const access = input("access", "public");
 const provenance = boolInput("provenance", true);
 const verifyPublic = boolInput("verify-public", true);
-const verifyAttempts = positiveIntegerInput("verify-attempts", 6);
-const verifyDelayMs = positiveIntegerInput("verify-delay-ms", 5000);
+const verifyAttempts = positiveIntegerInput("verify-attempts", 80);
+const verifyDelayMs = positiveIntegerInput("verify-delay-ms", 15000);
 const ownerScope = input("owner-scope", process.env.GITHUB_REPOSITORY_OWNER ?? "");
 const tokenEnvName = input("token-env-name", registry.includes("npm.pkg.github.com") ? "GITHUB_TOKEN" : "NODE_AUTH_TOKEN");
 const { packageDir, manifest } = packageContext(packagePath);
@@ -54,7 +54,15 @@ function ensureNpmPublicAccess() {
     console.log(`Skipping npm access public check for ${manifest.name}; no npm token is configured.`);
     return;
   }
-  run("npm", ["access", "set", "status=public", manifest.name, "--registry", registry], { cwd });
+  const result = run("npm", ["access", "set", "status=public", manifest.name, "--registry", registry], { cwd, capture: true, check: false });
+  if (result.status === 0) return;
+  // npm's OIDC exchange authorizes publish only; the registry check after publish still has to read the version.
+  if (process.env.ACTIONS_ID_TOKEN_REQUEST_URL && verifyPublic) {
+    console.log(`npm access set status=public failed for ${manifest.name} under trusted publishing; relying on the public registry check.`);
+    return;
+  }
+  process.stderr.write(npmOutput(result));
+  throw new Error(`npm access set status=public ${manifest.name} failed with exit code ${result.status ?? "unknown"}.`);
 }
 
 function publishToNpm(args) {
